@@ -7,11 +7,13 @@ Authors: Chung Thai Nguyen, Quang Dao
 import ArkLib.ProofSystem.Binius.RingSwitching.Prelude
 import ArkLib.ProofSystem.Binius.RingSwitching.Spec
 import ArkLib.OracleReduction.Basic
+import ArkLib.OracleReduction.Completeness
 import ArkLib.ProofSystem.Binius.BinaryBasefold.ReductionLogic
 import ArkLib.Data.FieldTheory.BinaryField.Tower.TensorAlgebra
+import ArkLib.Data.Probability.Instances
 
 open OracleSpec OracleComp ProtocolSpec Finset AdditiveNTT Polynomial MvPolynomial
-  Module Binius.BinaryBasefold TensorProduct Nat Matrix
+  Module Binius.BinaryBasefold TensorProduct Nat Matrix ProbabilityTheory
 open scoped NNReal
 
 /-!
@@ -153,7 +155,7 @@ def batchingProverWitOut (stmtIn : BatchingStmtIn L ℓ) (witIn : BatchingWitIn 
 This encapsulates the pure logic of the batching phase, separating it from
 the monadic oracle operations. -/
 def batchingStepLogic :
-    Binius.BinaryBasefold.CoreInteraction.ReductionLogicStep
+    Binius.BinaryBasefold.ReductionLogicStep
       -- In/Out Types
       (BatchingStmtIn L ℓ)
       (BatchingWitIn L K ℓ ℓ')
@@ -258,14 +260,14 @@ lemma batchingStep_is_logic_complete :
     simp only [step, batchingStepLogic, sumcheckRoundRelation, sumcheckRoundRelationProp,
       Set.mem_setOf_eq]
     -- batching_target_consistency
-    dsimp only [masterKStateProp, Fin.coe_ofNat_eq_mod]; rw [true_and]
+    dsimp only [masterKStateProp, Fin.coe_ofNat_eq_mod];
     constructor
-    · -- ⊢ witnessStructuralInvariant κ L K β ℓ ℓ' h_l verifierStmtOut proverWitOut
-      rfl
-    · constructor
-      · -- ⊢ sumcheckConsistencyProp verifierStmtOut.sumcheck_target proverWitOut.H
+    · -- ⊢ sumcheckConsistencyProp verifierStmtOut.sumcheck_target proverWitOut.H
         exact batching_target_consistency κ L K β ℓ ℓ' h_l (𝓑:=𝓑) witIn.t'
           (transcript.messages ⟨0, rfl⟩) r_batching verifierStmtOut.ctx
+    · constructor
+      · -- ⊢ witnessStructuralInvariant κ L K β ℓ ℓ' h_l verifierStmtOut proverWitOut
+        rfl
       · -- ⊢ aOStmtIn.initialCompatibility (proverWitOut.t', verifierOStmtOut)
         exact h_compat
 
@@ -405,10 +407,7 @@ noncomputable def batchingRbrExtractor :
 /-- RBR knowledge soundness error for the batching phase.
 The only verifier randomness is `r''`. A collision has probability related to `κ/|L|`.
 For simplicity, we can set a placeholder value. -/
-def batchingRBRKnowledgeError (i : (pSpecBatching (κ := κ) (L := L) (K := K)).ChallengeIdx) : ℝ≥0 :=
-  match i with
-  | ⟨1, _⟩ => (κ : ℝ≥0) / (Fintype.card L : ℝ≥0) -- Schwartz-Zippel error
-  | _ => 0 -- No other challenges
+def batchingRBRKnowledgeError : ℝ≥0 := (κ : ℝ≥0) / (Fintype.card L : ℝ≥0) -- Schwartz-Zippel error
 
 def batchingKStateProp {m : Fin (2 + 1)}
     (tr : Transcript m (pSpecBatching (κ := κ) (L := L) (K := K)))
@@ -418,29 +417,22 @@ def batchingKStateProp {m : Fin (2 + 1)}
   match m with
   | ⟨0, _⟩ => -- equiv s relIn
     batchingInputRelationProp κ L K β ℓ ℓ' h_l aOStmtIn stmt oStmt witMid
-  | ⟨1, _⟩ => by -- P sends hᵢ(X)
-    let ⟨msgsUpTo, _⟩ := Transcript.equivMessagesChallenges (k := 1)
-      (pSpec := pSpecBatching (κ:=κ) (L:=L) (K:=K)) tr
-    let i_msg1 : ((pSpecBatching (κ:=κ) (L:=L) (K:=K)).take 1 (by omega)).MessageIdx :=
-      ⟨⟨0, Nat.lt_of_succ_le (by omega)⟩, by simp [pSpecBatching]; rfl⟩
-    let s_hat: TensorAlgebra K L := msgsUpTo i_msg1
+  | ⟨1, _⟩ => by -- P sends ŝ
+    let s_hat : TensorAlgebra K L := tr.messages ⟨0, rfl⟩
     exact
       witMid.t' = packMLE κ L K ℓ ℓ' h_l β witMid.t -- implied by `extractMid`
-      -- The last two constraints are equivalent to `t(r) = s`
+      -- `P's computation: ŝ := φ₁(t')(φ₀(r_κ), ..., φ₀(r_{ℓ-1}))`
       ∧ embedded_MLP_eval κ L K ℓ ℓ' h_l witMid.t' stmt.t_eval_point = s_hat
+      -- The last two constraints are equivalent to `t(r) = s`
+      -- `V's check: s ?= Σ_{v ∈ {0,1}^κ} eqTilde(v, r_{0..κ-1}) ⋅ ŝ_v.`
       ∧ performCheckOriginalEvaluation κ L K β ℓ ℓ' h_l stmt.original_claim
         stmt.t_eval_point s_hat -- local V check
+      -- The passed-through oracle compatibility condition of `t'`, i.e. carried through the whole ring-switching protocol
+      ∧ aOStmtIn.initialCompatibility ⟨witMid.t', oStmt⟩
   | ⟨2, _⟩ => by -- implied by relOut
     simp only [batchingWitMid] at witMid
-    let ⟨msgsUpTo, chalsUpTo⟩ := Transcript.equivMessagesChallenges (k := 2)
-      (pSpec := pSpecBatching (κ:=κ) (L:=L) (K:=K)) tr
-    let i_msg1 : ((pSpecBatching (κ:=κ) (L:=L) (K:=K)).take 2 (by omega)).MessageIdx :=
-      ⟨⟨0, Nat.lt_of_succ_le (by omega)⟩, by simp [pSpecBatching]; rfl⟩
-    let s_hat: TensorAlgebra K L := msgsUpTo i_msg1
-    let i_msg2 : ((pSpecBatching (κ:=κ) (L:=L) (K:=K)).take 2 (by omega)).ChallengeIdx :=
-      ⟨⟨1, Nat.lt_of_succ_le (by omega)⟩, by simp [pSpecBatching]; rfl⟩
-    let batching_challenges: Fin κ → L := chalsUpTo i_msg2
-
+    let s_hat : TensorAlgebra K L := tr.messages ⟨0, rfl⟩
+    let batching_challenges : Fin κ → L := tr.challenges ⟨1, rfl⟩
     let ctx : RingSwitchingBaseContext κ L K ℓ := {
       t_eval_point := stmt.t_eval_point,
       original_claim := stmt.original_claim,
@@ -461,7 +453,7 @@ def batchingKStateProp {m : Fin (2 + 1)}
     exact
       sumcheckRoundRelationProp κ L K β ℓ ℓ' h_l (𝓑:=𝓑) aOStmtIn (i:=0) stmtOut oStmt witOut
       ∧ performCheckOriginalEvaluation κ L K β ℓ ℓ' h_l stmt.original_claim
-        stmt.t_eval_point s_hat -- local V check
+        stmt.t_eval_point s_hat -- local V check (kept in m=2 for doom proof; see batching_doom_escape_probability_bound)
       ∧ aOStmtIn.initialCompatibility ⟨witMid.t', oStmt⟩
 
 /-- Knowledge state function for the batching phase. -/
@@ -473,20 +465,144 @@ noncomputable def batchingKnowledgeStateFunction :
   toFun := fun m ⟨stmt, oStmt⟩ tr witMid =>
     batchingKStateProp κ L K β ℓ ℓ' h_l (𝓑:=𝓑) aOStmtIn tr stmt witMid oStmt
   toFun_empty _ _ := by rfl
-  toFun_next := fun m hDir stmtIn tr msg witMid =>
-    match m with
-    | ⟨0, _⟩ => by -- from accumulative KState
-      intro hSuccTrue
-      simp only [batchingKStateProp, Fin.zero_eta, Fin.isValue, Fin.succ_zero_eq_one,
-        Equiv.toFun_as_coe, Transcript.equivMessagesChallenges_apply, Fin.castSucc_zero,
-        batchingRbrExtractor, Fin.mk_one, Fin.succ_one_eq_two,
-        batchingInputRelationProp] at ⊢ hSuccTrue
-      simp only [hSuccTrue.1, true_and]
-      set s_hat := (Transcript.concat msg tr).toMessagesChallenges.1 ⟨(0 : Fin (0 + 1)), by rfl⟩
-      -- ⊢ stmtIn.1.original_claim = (MvPolynomial.aeval stmtIn.1.t_eval_point) ↑witMid.t
-      sorry
-    | ⟨1, h⟩ => nomatch h
-  toFun_full := fun ⟨stmtLast, oStmtLast⟩ tr witOut h_relOut => by sorry
+  toFun_next := fun m hDir stmtIn tr msg witMid => by
+    have h_m_eq_0 : m = 0 := by
+      cases m using Fin.cases with
+      | zero => rfl
+      | succ m' => simp only [ne_eq, reduceCtorEq, not_false_eq_true, Matrix.cons_val_succ,
+      Matrix.cons_val_fin_one, Direction.not_V_to_P_eq_P_to_V] at hDir
+    subst h_m_eq_0
+    intro hSuccTrue
+    unfold batchingKStateProp at hSuccTrue ⊢
+    simp only [Fin.zero_eta, Fin.isValue, Fin.succ_zero_eq_one, Fin.castSucc_zero,
+      batchingRbrExtractor, Fin.mk_one, Fin.succ_one_eq_two] at hSuccTrue ⊢
+    obtain ⟨h_t'_eq, h_embed_eq, h_check_true, h_compat⟩ := hSuccTrue
+    simp only [batchingInputRelationProp]
+    constructor
+    · exact h_t'_eq
+    · constructor
+      · -- stmt.original_claim = witMid.t.val.aeval stmt.t_eval_point from check + s_hat = φ(t')(r)
+        have h_check_stmt :
+            performCheckOriginalEvaluation κ L K β ℓ ℓ' h_l
+              stmtIn.1.original_claim stmtIn.1.t_eval_point
+              (embedded_MLP_eval κ L K ℓ ℓ' h_l witMid.t' stmtIn.1.t_eval_point) = true := by
+          simpa [h_embed_eq] using h_check_true
+        have h_check_wit :
+            performCheckOriginalEvaluation κ L K β ℓ ℓ' h_l
+              (witMid.t.val.aeval stmtIn.1.t_eval_point) stmtIn.1.t_eval_point
+              (embedded_MLP_eval κ L K ℓ ℓ' h_l witMid.t' stmtIn.1.t_eval_point) = true := by
+          have h_honest :=
+            batching_check_correctness (κ := κ) (L := L) (K := K) (β := β)
+              (ℓ := ℓ) (ℓ' := ℓ') (h_l := h_l) (t := witMid.t)
+              (eval_point := stmtIn.1.t_eval_point)
+          simpa [h_t'_eq] using h_honest
+        have hs₁ := (decide_eq_true_eq.mp h_check_stmt)
+        have hs₂ := (decide_eq_true_eq.mp h_check_wit)
+        exact hs₁.trans hs₂.symm
+      · -- aOStmtIn.initialCompatibility
+        exact h_compat
+  toFun_full := fun ⟨stmtLast, oStmtLast⟩ tr witOut h_relOut => by
+    -- Same pattern as fold step: from relOut get verifier output, then prove KState 2
+    simp at h_relOut
+    rcases h_relOut with ⟨stmtOut, oStmtOut, h_output_mem_V_run_support, h_relOut⟩
+    conv at h_output_mem_V_run_support =>
+      simp only [Verifier.run, OracleVerifier.toVerifier]
+      simp only [oracleVerifier]
+      simp only [support_bind, Set.mem_iUnion]
+      dsimp only [StateT.run]
+      rw [simulateQ_bind, simulateQ_bind, simulateQ_bind]
+      erw [simulateQ_simOracle2_liftM (oSpec := []ₒ) (t₁ := oStmtLast)]
+      erw [simOracle2_impl_inr_inr]
+      unfold OracleInterface.answer
+      dsimp only [instOracleInterfaceMessagePSpecBatching]
+      simp only [MessageIdx, Fin.isValue, Matrix.cons_val_zero, simulateQ_pure, Message, guard_eq,
+        pure_bind, Function.comp_apply, simulateQ_map, simulateQ_ite,
+        simulateQ_failure, bind_map_left]
+      simp only [MessageIdx, Message, Fin.isValue, Matrix.cons_val_zero, Matrix.cons_val_one,
+        bind_pure_comp, simulateQ_map, simulateQ_ite, simulateQ_pure, simulateQ_failure,
+        bind_map_left, Function.comp_apply]
+      unfold Functor.map
+      dsimp only [StateT.instMonad]
+      simp only [StateT.map_ite]
+      simp only [support_ite, StateT.support_map_const_pure, StateT.support_map_failure]
+      simp only [Fin.isValue, Set.mem_ite_empty_right, Set.mem_singleton_iff, Prod.mk.injEq,
+        exists_and_left, exists_eq', exists_eq_right, exists_and_right]
+    rcases h_output_mem_V_run_support with ⟨init_value, h_init_value_mem_support,
+      h_V_check_passed, ⟨h_stmtOut_eq, h_oStmtOut_eq⟩, h_initValue_trivial⟩
+    simp only [Fin.reduceLast, Fin.isValue]
+    dsimp only [sumcheckRoundRelation, sumcheckRoundRelationProp, Set.mem_setOf_eq] at h_relOut
+    unfold batchingKStateProp
+    simp only [Fin.isValue, batchingWitMid]
+    set s_hat := tr.messages ⟨0, rfl⟩ with _h_s_hat
+    set batching_challenges := tr.challenges ⟨1, rfl⟩ with _h_chal
+    set ctx : RingSwitchingBaseContext κ L K ℓ :=
+      { t_eval_point := stmtLast.t_eval_point, original_claim := stmtLast.original_claim,
+        s_hat := s_hat, r_batching := batching_challenges } with h_ctx_def
+    set stmtOut_computed := batchingVerifierStmtOut (κ:=κ) (L:=L) (K:=K) (β:=β) (ℓ:=ℓ) (ℓ':=ℓ')
+      stmtLast s_hat batching_challenges with _h_stmtOut
+    have h_stmtOut_eq_computed : stmtOut = stmtOut_computed := by
+      rw [h_stmtOut_eq]; rfl
+    rw [h_stmtOut_eq_computed] at h_relOut
+    constructor
+    · -- masterKStateProp with oStmtOut/witOut → sumcheckRoundRelationProp with oStmtLast/extractOut; extractOut = id; need embed compatibility
+      have h_oStmtOut_eq_oStmtLast : oStmtOut = oStmtLast := by
+        rw [h_oStmtOut_eq]
+        funext j
+        simp [OracleVerifier.mkVerifierOStmtOut, batchingStepLogic]
+      rw [h_oStmtOut_eq_oStmtLast] at h_relOut
+      have h_stmt_goal_eq :
+          ({ sumcheck_target := compute_s0 κ L K β s_hat batching_challenges,
+             challenges := Fin.elim0, ctx := ctx } :
+            Statement (L := L) (ℓ := ℓ') (RingSwitchingBaseContext κ L K ℓ) 0)
+          = stmtOut_computed := by
+        subst ctx
+        simp [stmtOut_computed, batchingVerifierStmtOut]
+      rw [h_stmt_goal_eq]
+      unfold sumcheckRoundRelationProp masterKStateProp
+      have h_cons :
+          sumcheckConsistencyProp (𝓑 := 𝓑) stmtOut_computed.sumcheck_target witOut.H := h_relOut.1
+      have h_wit_struct :
+          witOut.H = projectToMidSumcheckPoly (L := L) (ℓ := ℓ') (t := witOut.t')
+            (m := (RingSwitching_SumcheckMultParam κ L K β ℓ ℓ' h_l).multpoly stmtOut_computed.ctx)
+            (i := 0) (challenges := stmtOut_computed.challenges) := h_relOut.2.1
+      have h_h_goal_eq :
+          projectToMidSumcheckPoly (L := L) (ℓ := ℓ') (t := witOut.t')
+            (m := (RingSwitching_SumcheckMultParam κ L K β ℓ ℓ' h_l).multpoly ctx)
+            (i := 0) (challenges := Fin.elim0) =
+          projectToMidSumcheckPoly (L := L) (ℓ := ℓ') (t := witOut.t')
+            (m := (RingSwitching_SumcheckMultParam κ L K β ℓ ℓ' h_l).multpoly stmtOut_computed.ctx)
+            (i := 0) (challenges := stmtOut_computed.challenges) := by
+        subst ctx
+        simp only [Fin.coe_ofNat_eq_mod, stmtOut_computed]
+      have h_wit_H_eq_goal :
+          witOut.H =
+            projectToMidSumcheckPoly (L := L) (ℓ := ℓ') (t := witOut.t')
+              (m := (RingSwitching_SumcheckMultParam κ L K β ℓ ℓ' h_l).multpoly ctx)
+              (i := 0) (challenges := Fin.elim0) := by
+        calc
+          witOut.H
+              = projectToMidSumcheckPoly (L := L) (ℓ := ℓ') (t := witOut.t')
+                  (m := (RingSwitching_SumcheckMultParam κ L K β ℓ ℓ' h_l).multpoly stmtOut_computed.ctx)
+                  (i := 0) (challenges := stmtOut_computed.challenges) := h_wit_struct
+          _ = projectToMidSumcheckPoly (L := L) (ℓ := ℓ') (t := witOut.t')
+                (m := (RingSwitching_SumcheckMultParam κ L K β ℓ ℓ' h_l).multpoly ctx)
+                (i := 0) (challenges := Fin.elim0) := by
+              simpa using h_h_goal_eq.symm
+      constructor
+      · simpa [batchingRbrExtractor, h_wit_H_eq_goal] using h_cons
+      · constructor
+        · unfold witnessStructuralInvariant
+          simp [batchingRbrExtractor]
+          exact h_h_goal_eq
+        · simpa [batchingRbrExtractor] using h_relOut.2.2
+    · constructor
+      · exact h_V_check_passed  -- verifierCheck is performCheckOriginalEvaluation ... = true
+      · have h_oStmtOut_eq_oStmtLast : oStmtOut = oStmtLast := by
+          rw [h_oStmtOut_eq]
+          funext j
+          simp [OracleVerifier.mkVerifierOStmtOut, batchingStepLogic]
+        rw [h_oStmtOut_eq_oStmtLast] at h_relOut
+        simpa [batchingRbrExtractor] using h_relOut.2.2
 
 /-! ## Security Properties -/
 
@@ -674,6 +790,306 @@ theorem batchingReduction_perfectCompleteness (hInit : init.neverFails) :
       · rfl
       · exact h_agree.2
 
+#check ProtocolSpec.challengeOracleInterface
+
+/-- Repacking the unpacked polynomial is identity for multilinear `t'`. -/
+lemma batching_pack_unpack_id (t' : MultilinearPoly L ℓ') :
+    packMLE κ L K ℓ ℓ' h_l β (unpackMLE κ L K ℓ ℓ' h_l β t') = t' := by
+  apply Subtype.ext
+  simp [packMLE, unpackMLE]
+  simpa [MvPolynomial.toEvalsZeroOne] using
+    (MvPolynomial.is_multilinear_iff_eq_evals_zeroOne (p := t'.val)).mp t'.property
+
+/-- `compute_s0` is evaluation of the row-MLE at the batching challenge. -/
+lemma batching_compute_s0_eq_eval_MLE
+    (s_hat : TensorAlgebra K L) (y : Fin κ → L) :
+    compute_s0 κ L K β s_hat y =
+      MvPolynomial.eval y
+        (MvPolynomial.MLE (fun u : Fin κ → Fin 2 =>
+          decompose_tensor_algebra_rows (L := L) (K := K) (β := β) s_hat u)) := by
+  classical
+  rw [compute_s0, MvPolynomial.MLE]
+  simp_rw [Binius.BinaryBasefold.eqTilde]
+  simp [MvPolynomial.eval_mul, MvPolynomial.eval_C]
+  apply Finset.sum_congr rfl
+  intro u hu
+  congr 1
+  apply Finset.prod_congr rfl
+  intro x hx
+  by_cases hux : u x = 1
+  · simp [hux]
+  · have hux0 : u x = 0 := by
+      have hix : ((u x : Fin 2) : ℕ) = 0 ∨ ((u x : Fin 2) : ℕ) = 1 := by omega
+      rcases hix with h0 | h1
+      · exact Fin.ext h0
+      · exfalso
+        exact hux (Fin.ext h1)
+    simp only [hux0, Fin.isValue, zero_ne_one, ↓reduceIte, sub_zero, one_mul, map_zero, add_zero,
+      Fin.coe_ofNat_eq_mod, zero_mod, cast_zero, zero_mul]
+
+/-- Mismatch polynomial from row-decomposition difference `msg0 - s_bar`. -/
+def batchingMismatchPoly (msg0 s_bar : TensorAlgebra K L) : MvPolynomial (Fin κ) L :=
+  MvPolynomial.MLE (fun u : Fin κ → Fin 2 =>
+    decompose_tensor_algebra_rows (L := L) (K := K) (β := β) msg0 u -
+    decompose_tensor_algebra_rows (L := L) (K := K) (β := β) s_bar u)
+
+/-- The mismatch polynomial evaluates to the `compute_s0` difference. -/
+lemma batching_compute_s0_sub_eq_eval_mismatch
+    (msg0 s_bar : TensorAlgebra K L) (y : Fin κ → L) :
+    compute_s0 κ L K β msg0 y - compute_s0 κ L K β s_bar y =
+      MvPolynomial.eval y (batchingMismatchPoly (κ := κ) (L := L) (K := K) (β := β) msg0 s_bar) := by
+  rw [batching_compute_s0_eq_eval_MLE (κ := κ) (L := L) (K := K) (β := β)
+    (s_hat := msg0) (y := y)]
+  rw [batching_compute_s0_eq_eval_MLE (κ := κ) (L := L) (K := K) (β := β)
+    (s_hat := s_bar) (y := y)]
+  unfold batchingMismatchPoly
+  simp [MvPolynomial.MLE, MvPolynomial.eval_sum, MvPolynomial.eval_mul, MvPolynomial.eval_C,
+    sub_eq_add_neg]
+  rw [← Finset.sum_neg_distrib]
+  rw [← Finset.sum_add_distrib]
+  apply Finset.sum_congr rfl
+  intro x hx
+  ring
+
+/-- Degree bound for mismatch polynomial: multilinear in `κ` vars, so total degree ≤ `κ`. -/
+lemma batchingMismatchPoly_totalDegree_le
+    (msg0 s_bar : TensorAlgebra K L) :
+    (batchingMismatchPoly (κ := κ) (L := L) (K := K) (β := β) msg0 s_bar).totalDegree ≤ κ := by
+  let P := batchingMismatchPoly (κ := κ) (L := L) (K := K) (β := β) msg0 s_bar
+  have h_mem : P ∈ MvPolynomial.restrictDegree (Fin κ) L 1 := by
+    dsimp [P, batchingMismatchPoly]
+    exact (MvPolynomial.MLE_mem_restrictDegree (σ := Fin κ) (R := L)
+      (evals := fun u : Fin κ → Fin 2 =>
+        decompose_tensor_algebra_rows (L := L) (K := K) (β := β) msg0 u -
+        decompose_tensor_algebra_rows (L := L) (K := K) (β := β) s_bar u))
+  have h_degOf : ∀ i : Fin κ, MvPolynomial.degreeOf i P ≤ 1 := by
+    intro i
+    exact (MvPolynomial.mem_restrictDegree_iff_degreeOf_le (p := P) (n := 1)).1 h_mem i
+  rw [MvPolynomial.totalDegree_eq]
+  apply Finset.sup_le
+  intro m hm
+  rw [Finsupp.card_toMultiset]
+  have hm_le_one : ∀ i ∈ m.support, m i ≤ 1 := by
+    intro i hi
+    exact le_trans (MvPolynomial.monomial_le_degreeOf i hm) (h_degOf i)
+  calc
+    m.sum (fun _ e => e) ≤ m.sum (fun _ _ => (1 : ℕ)) := by
+      exact Finsupp.sum_le_sum hm_le_one
+    _ = m.support.card := by
+      rw [Finsupp.sum]
+      simp
+    _ ≤ κ := by
+      simpa using (Finset.card_le_univ (s := m.support))
+
+/-- If embedded evaluation mismatches `msg0`, the mismatch polynomial is nonzero. -/
+lemma batchingMismatchPoly_nonzero_of_embed_ne
+    (stmt : BatchingStmtIn L ℓ)
+    (msg0 : TensorAlgebra K L)
+    (t' : MultilinearPoly L ℓ')
+    (h_embed_ne : embedded_MLP_eval κ L K ℓ ℓ' h_l t' stmt.t_eval_point ≠ msg0) :
+    batchingMismatchPoly (κ := κ) (L := L) (K := K) (β := β) msg0
+      (embedded_MLP_eval κ L K ℓ ℓ' h_l t' stmt.t_eval_point) ≠ 0 := by
+  let s_bar := embedded_MLP_eval κ L K ℓ ℓ' h_l t' stmt.t_eval_point
+  have h_rows_ne :
+      (decompose_tensor_algebra_rows (L := L) (K := K) (β := β) msg0) ≠
+      (decompose_tensor_algebra_rows (L := L) (K := K) (β := β) s_bar) := by
+    intro h_eq
+    have h_repr_eq : (β.baseChange L).repr msg0 = (β.baseChange L).repr s_bar := by
+      ext u
+      exact congrFun h_eq u
+    have hs : msg0 = s_bar := (β.baseChange L).repr.injective h_repr_eq
+    exact h_embed_ne (by simpa [s_bar] using hs.symm)
+  have h_diff_ne :
+      (fun u : Fin κ → Fin 2 =>
+        decompose_tensor_algebra_rows (L := L) (K := K) (β := β) msg0 u -
+        decompose_tensor_algebra_rows (L := L) (K := K) (β := β) s_bar u) ≠ 0 := by
+    intro h_zero
+    apply h_rows_ne
+    funext u
+    exact sub_eq_zero.mp (congrFun h_zero u)
+  intro h_poly_zero
+  have h_poly_zero' :
+      batchingMismatchPoly (κ := κ) (L := L) (K := K) (β := β) msg0 s_bar = 0 := by
+    simpa [s_bar] using h_poly_zero
+  apply h_diff_ne
+  funext u
+  have hu_eval_zero :
+      MvPolynomial.eval (fun i => ((u i : Fin 2) : L))
+        (batchingMismatchPoly (κ := κ) (L := L) (K := K) (β := β) msg0 s_bar) = 0 := by
+    rw [h_poly_zero']
+    simp
+  have hu_eval_mle :
+      MvPolynomial.eval (fun i => ((u i : Fin 2) : L))
+        (batchingMismatchPoly (κ := κ) (L := L) (K := K) (β := β) msg0 s_bar) =
+      decompose_tensor_algebra_rows (L := L) (K := K) (β := β) msg0 u -
+        decompose_tensor_algebra_rows (L := L) (K := K) (β := β) s_bar u := by
+    simp [batchingMismatchPoly, MvPolynomial.MLE_eval_zeroOne]
+  rw [hu_eval_mle] at hu_eval_zero
+  exact hu_eval_zero
+
+/-- From `KState 2` truth, derive equality of the two `compute_s0` forms. -/
+lemma batching_compute_eq_from_hafter
+    (stmtOStmtIn : (BatchingStmtIn L ℓ) × (∀ j, aOStmtIn.OStmtIn j))
+    (msg0 : (pSpecBatching (κ := κ) (L := L) (K := K)).Message ⟨0, rfl⟩)
+    (y : Fin κ → L)
+    (witMid : batchingWitMid L K ℓ ℓ' 2)
+    (h_after : batchingKStateProp (κ := κ) (L := L) (K := K) (β := β) (ℓ := ℓ) (ℓ' := ℓ')
+      (h_l := h_l) (𝓑 := 𝓑) (aOStmtIn := aOStmtIn) (tr := FullTranscript.mk2 msg0 y) stmtOStmtIn.1
+      witMid stmtOStmtIn.2) :
+    compute_s0 κ L K β msg0 y =
+      compute_s0 κ L K β
+        (embedded_MLP_eval κ L K ℓ ℓ' h_l witMid.t' stmtOStmtIn.1.t_eval_point) y := by
+  dsimp [batchingKStateProp] at h_after
+  have h_sumcheck_msg0 := h_after.1
+  dsimp [sumcheckRoundRelationProp] at h_sumcheck_msg0
+  dsimp [Binius.RingSwitching.masterKStateProp] at h_sumcheck_msg0
+  have h_msg :
+      sumcheckConsistencyProp (𝓑 := 𝓑)
+        (compute_s0 κ L K β msg0 y)
+        (projectToMidSumcheckPoly (L := L) (ℓ := ℓ') (t := witMid.t')
+          (m := (RingSwitching_SumcheckMultParam κ L K β ℓ ℓ' h_l).multpoly
+            { t_eval_point := stmtOStmtIn.1.t_eval_point,
+              original_claim := stmtOStmtIn.1.original_claim,
+              s_hat := msg0,
+              r_batching := y })
+          (i := 0) (challenges := Fin.elim0)) := h_sumcheck_msg0.1
+  have h_bar :
+      sumcheckConsistencyProp (𝓑 := 𝓑)
+        (compute_s0 κ L K β
+          (embedded_MLP_eval κ L K ℓ ℓ' h_l witMid.t' stmtOStmtIn.1.t_eval_point) y)
+        (projectToMidSumcheckPoly (L := L) (ℓ := ℓ') (t := witMid.t')
+          (m := (RingSwitching_SumcheckMultParam κ L K β ℓ ℓ' h_l).multpoly
+            { t_eval_point := stmtOStmtIn.1.t_eval_point,
+              original_claim := stmtOStmtIn.1.original_claim,
+              s_hat := msg0,
+              r_batching := y })
+          (i := 0) (challenges := Fin.elim0)) := by
+    simpa using
+      (batching_target_consistency (κ := κ) (L := L) (K := K) (β := β) (ℓ := ℓ)
+        (ℓ' := ℓ') (h_l := h_l) (𝓑 := 𝓑) (t' := witMid.t')
+        (msg0 := embedded_MLP_eval κ L K ℓ ℓ' h_l witMid.t' stmtOStmtIn.1.t_eval_point)
+        (r_batching := y)
+        (ctx := { t_eval_point := stmtOStmtIn.1.t_eval_point,
+                  original_claim := stmtOStmtIn.1.original_claim,
+                  s_hat := msg0,
+                  r_batching := y }))
+  unfold sumcheckConsistencyProp at h_msg h_bar
+  exact h_msg.trans h_bar.symm
+
+/-- Per-transcript batching bound: for a fixed prover message `msg0`, the probability
+  (over batching challenges `y : Fin κ → L`) that extraction fails is bounded by
+  `batchingRBRKnowledgeError`.
+
+  The bound uses Schwartz-Zippel; uniqueness of t' follows from ring-switching math
+  (sumcheck consistency + MLE structure, oracles passed-through). -/
+lemma batching_doom_escape_probability_bound
+    (stmtOStmtIn : (BatchingStmtIn L ℓ) × (∀ j, aOStmtIn.OStmtIn j))
+    (msg0 : (pSpecBatching (κ := κ) (L := L) (K := K)).Message ⟨0, rfl⟩) :
+    Pr_{ let y ← $ᵖ (Fin κ → L) }[
+      rbrExtractionFailureEvent
+        (kSF := batchingKnowledgeStateFunction (κ := κ) (L := L) (K := K) (β := β) (ℓ := ℓ)
+          (ℓ' := ℓ') (h_l := h_l) (𝓑 := 𝓑) (aOStmtIn := aOStmtIn) (init := init) (impl := impl))
+        (extractor := batchingRbrExtractor (κ := κ) (L := L) (K := K) (β := β) (ℓ := ℓ)
+          (ℓ' := ℓ') (h_l := h_l) (aOStmtIn := aOStmtIn))
+        ⟨1, rfl⟩ stmtOStmtIn (FullTranscript.mk1 msg0) y ] ≤
+      batchingRBRKnowledgeError (κ := κ) (L := L) := by
+  classical
+  let Doom := fun y : Fin κ → L =>
+    rbrExtractionFailureEvent
+      (kSF := batchingKnowledgeStateFunction (κ := κ) (L := L) (K := K) (β := β) (ℓ := ℓ)
+        (ℓ' := ℓ') (h_l := h_l) (𝓑 := 𝓑) (aOStmtIn := aOStmtIn) (init := init) (impl := impl))
+      (extractor := batchingRbrExtractor (κ := κ) (L := L) (K := K) (β := β) (ℓ := ℓ)
+        (ℓ' := ℓ') (h_l := h_l) (aOStmtIn := aOStmtIn))
+      ⟨1, rfl⟩ stmtOStmtIn (FullTranscript.mk1 msg0) y
+
+  by_cases h_empty : ∀ y, ¬ Doom y
+  · calc
+      Pr_{ let y ← $ᵖ (Fin κ → L) }[ Doom y ]
+          ≤ Pr_{ let y ← $ᵖ (Fin κ → L) }[ False ] :=
+            prob_mono (D := $ᵖ (Fin κ → L)) (f := Doom) (g := fun _ => False)
+              (h_imp := by intro y hy; exact (h_empty y hy).elim)
+      _ = 0 := by simp
+      _ ≤ batchingRBRKnowledgeError (κ := κ) (L := L) := by simp
+  · push_neg at h_empty
+    rcases h_empty with ⟨y0, h_doom0⟩
+
+    unfold Doom at h_doom0
+    unfold rbrExtractionFailureEvent at h_doom0
+    rcases h_doom0 with ⟨witMid0, h_before0, h_after0⟩
+    simp only [batchingKnowledgeStateFunction] at h_before0 h_after0
+    unfold batchingKStateProp at h_before0 h_after0
+    simp only [Fin.isValue, Fin.castSucc_one, Fin.succ_one_eq_two, Nat.reduceAdd,
+      batchingRbrExtractor] at h_before0 h_after0
+
+    have h_check0 : performCheckOriginalEvaluation κ L K β ℓ ℓ' h_l
+        stmtOStmtIn.1.original_claim stmtOStmtIn.1.t_eval_point msg0 = true := h_after0.2.1
+    have h_compat0 : aOStmtIn.initialCompatibility ⟨witMid0.t', stmtOStmtIn.2⟩ := h_after0.2.2
+    have h_embed_ne0 :
+        embedded_MLP_eval κ L K ℓ ℓ' h_l witMid0.t' stmtOStmtIn.1.t_eval_point ≠ msg0 := by
+      intro h_embed
+      apply h_before0
+      refine ⟨?_, h_embed, ⟨h_check0, h_compat0⟩⟩
+      symm
+      exact batching_pack_unpack_id (κ := κ) (L := L) (K := K) (β := β) (ℓ := ℓ)
+        (ℓ' := ℓ') (h_l := h_l) witMid0.t'
+
+    let s_bar_ref := embedded_MLP_eval κ L K ℓ ℓ' h_l witMid0.t' stmtOStmtIn.1.t_eval_point
+    let S_ref := batchingMismatchPoly (κ := κ) (L := L) (K := K) (β := β) msg0 s_bar_ref
+
+    have h_S_ref_nonzero : S_ref ≠ 0 := by
+      dsimp [S_ref, s_bar_ref]
+      exact batchingMismatchPoly_nonzero_of_embed_ne (κ := κ) (L := L) (K := K) (β := β)
+        (ℓ := ℓ) (ℓ' := ℓ') (h_l := h_l) (stmt := stmtOStmtIn.1) (msg0 := msg0)
+        (t' := witMid0.t') h_embed_ne0
+
+    have h_prob_mono := prob_mono (D := $ᵖ (Fin κ → L))
+      (f := Doom)
+      (g := fun y => MvPolynomial.eval y S_ref = 0)
+      (h_imp := by
+        intro y h_doom
+        unfold Doom at h_doom
+        unfold rbrExtractionFailureEvent at h_doom
+        rcases h_doom with ⟨witMid, h_before, h_after⟩
+        simp only [batchingKnowledgeStateFunction] at h_before h_after
+        unfold batchingKStateProp at h_before h_after
+        simp only [Fin.isValue, Fin.castSucc_one, Fin.succ_one_eq_two, Nat.reduceAdd,
+          batchingRbrExtractor] at h_before h_after
+
+        have h_compat : aOStmtIn.initialCompatibility ⟨witMid.t', stmtOStmtIn.2⟩ := h_after.2.2
+        -- TODO: Prove witMid.t' = witMid0.t' from ring-switching math: both satisfy sumcheck
+        -- consistency with same compute_s0(msg0,y); MLE of decompose_tensor_algebra_rows
+        -- determines the polynomial uniquely, or use projectToMidSumcheckPoly / A_MLE structure
+        have ht_eq : witMid.t' = witMid0.t' := by sorry
+        have h_compute_eq : compute_s0 κ L K β msg0 y =
+            compute_s0 κ L K β
+              (embedded_MLP_eval κ L K ℓ ℓ' h_l witMid.t' stmtOStmtIn.1.t_eval_point) y :=
+          batching_compute_eq_from_hafter (κ := κ) (L := L) (K := K) (β := β)
+            (ℓ := ℓ) (ℓ' := ℓ') (h_l := h_l) (𝓑 := 𝓑) (aOStmtIn := aOStmtIn)
+            (stmtOStmtIn := stmtOStmtIn) (msg0 := msg0) (y := y) (witMid := witMid) h_after
+
+        have h_sub_zero : compute_s0 κ L K β msg0 y - compute_s0 κ L K β s_bar_ref y = 0 := by
+          dsimp [s_bar_ref]
+          rw [← ht_eq]
+          exact sub_eq_zero.mpr h_compute_eq
+        have h_eval_zero :
+            MvPolynomial.eval y
+              (batchingMismatchPoly (κ := κ) (L := L) (K := K) (β := β) msg0 s_bar_ref) = 0 := by
+          rw [← batching_compute_s0_sub_eq_eval_mismatch (κ := κ) (L := L) (K := K) (β := β)
+            (msg0 := msg0) (s_bar := s_bar_ref) (y := y)]
+          exact h_sub_zero
+        simpa [S_ref] using h_eval_zero)
+
+    apply le_trans h_prob_mono
+    have h_sz := prob_schwartz_zippel_mv_polynomial (P := S_ref) h_S_ref_nonzero
+      (batchingMismatchPoly_totalDegree_le (κ := κ) (L := L) (K := K) (β := β)
+        (msg0 := msg0) (s_bar := s_bar_ref))
+    conv_rhs =>
+      dsimp only [batchingRBRKnowledgeError]
+      rw [ENNReal.coe_div (hr := by simp only [ne_eq, Nat.cast_eq_zero, Fintype.card_ne_zero,
+        not_false_eq_true])]
+      simp only [ENNReal.coe_ofNat, ENNReal.coe_natCast]
+    exact h_sz
+
 /-- RBR knowledge soundness for the batching phase oracle verifier. -/
 theorem batchingOracleVerifier_rbrKnowledgeSoundness :
   OracleVerifier.rbrKnowledgeSoundness
@@ -681,18 +1097,71 @@ theorem batchingOracleVerifier_rbrKnowledgeSoundness :
     (init := init) (impl := impl)
     (relIn := batchingInputRelation κ L K β ℓ ℓ' h_l aOStmtIn)
     (relOut := sumcheckRoundRelation κ L K β ℓ ℓ' h_l (𝓑:=𝓑) aOStmtIn 0)
-    (rbrKnowledgeError := batchingRBRKnowledgeError (κ:=κ) (L:=L) (K:=K)) := by
-  -- Proof follows by constructing the extractor and knowledge state function.
-  use batchingWitMid L K ℓ ℓ'
-  use batchingRbrExtractor κ L K β ℓ ℓ' h_l (aOStmtIn:=aOStmtIn)
-  use batchingKnowledgeStateFunction κ L K β ℓ ℓ' h_l (aOStmtIn:=aOStmtIn) (init:=init) (impl:=impl)
-  intro stmtIn witIn prover iChal
-  -- `KState 1 = (t' = packMLE t) ∧ (ŝ := φ₁(t')(φ₀(r_κ), ..., φ₀(r_{ℓ-1})))`
-    -- `∧ (s ?= Σ_{v ∈ {0,1}^κ} eqTilde(v, r_{0..κ-1}) ⋅ ŝ_v.`
-  -- `KState 2 = (s ?= Σ_{v ∈ {0,1}^κ} eqTilde(v, r_{0..κ-1}) ⋅ ŝ_v) ∧`
-    -- `h = projectSumcheckPoly t' 0 r r' ∧ s_0 = Σ_{w ∈ {0,1}^{ℓ'}} h(w)`
-  -- ⊢ `Pr[KState(2, witMidSucc) ∧ ¬KState(1, extractMid(iChal, witMidSucc))] ≤ (κ/|L|)`
-  sorry
+    (rbrKnowledgeError := fun _ => batchingRBRKnowledgeError (κ:=κ) (L:=L)) := by
+  classical
+  -- -- Proof follows by constructing the extractor and knowledge state function.
+  -- use batchingWitMid L K ℓ ℓ'
+  -- use batchingRbrExtractor κ L K β ℓ ℓ' h_l (aOStmtIn:=aOStmtIn)
+  -- use batchingKnowledgeStateFunction κ L K β ℓ ℓ' h_l (aOStmtIn:=aOStmtIn) (init:=init) (impl:=impl)
+  -- intro stmtIn witIn prover iChal
+  -- -- `KState 1 = (t' = packMLE t) ∧ (ŝ := φ₁(t')(φ₀(r_κ), ..., φ₀(r_{ℓ-1})))`
+  --   -- `∧ (s ?= Σ_{v ∈ {0,1}^κ} eqTilde(v, r_{0..κ-1}) ⋅ ŝ_v.`
+  -- -- `KState 2 = (s ?= Σ_{v ∈ {0,1}^κ} eqTilde(v, r_{0..κ-1}) ⋅ ŝ_v) ∧`
+  --   -- `h = projectSumcheckPoly t' 0 r r' ∧ s_0 = Σ_{w ∈ {0,1}^{ℓ'}} h(w)`
+  -- -- ⊢ `Pr[KState(2, witMidSucc) ∧ ¬KState(1, extractMid(iChal, witMidSucc))] ≤ (κ/|L|)`
+
+  apply OracleReduction.unroll_rbrKnowledgeSoundness (kSF := batchingKnowledgeStateFunction κ L K β ℓ ℓ' h_l (aOStmtIn:=aOStmtIn) (init:=init) (impl:=impl))
+  intro stmtOStmtIn witIn prover j initState
+  let P := rbrExtractionFailureEvent
+    (kSF := batchingKnowledgeStateFunction κ L K β (𝓑 := 𝓑) ℓ ℓ' h_l (aOStmtIn:=aOStmtIn) (init:=init) (impl:=impl))
+    (extractor := batchingRbrExtractor κ L K β ℓ ℓ' h_l (aOStmtIn:=aOStmtIn))
+    (i := j) (stmtIn := stmtOStmtIn)
+  rw [OracleReduction.probEvent_soundness_goal_unroll_log'
+    (pSpec := pSpecBatching (κ:=κ) (L:=L) (K:=K))
+    (P := P) (impl := impl) (prover := prover) (i := j) (stmt := stmtOStmtIn)
+    (wit := witIn) (s := initState)]
+  have h_j_eq_1 : j = ⟨1, rfl⟩ := by
+    match j with
+    | ⟨0, h0⟩ => nomatch h0
+    | ⟨1, _⟩ => rfl
+  subst h_j_eq_1
+  conv_lhs => simp only [Fin.isValue, Fin.castSucc_one];
+  rw [OracleReduction.soundness_unroll_runToRound_1_P_to_V_pSpec_2
+    (pSpec := pSpecBatching (κ:=κ) (L:=L) (K:=K)) (prover := prover) (hDir0 := by rfl)]
+  simp only [
+    bind_pure_comp, liftComp_query, SubSpec.liftM_query_eq_liftM_liftM, liftM_append_right_eq,
+    bind_map_left, simulateQ_bind, simulateQ_liftComp, StateT.run'_eq, StateT.run_bind,
+    Function.comp_apply, simulateQ_map, simulateQ_query,
+    StateT.run_map, map_bind, Functor.map_map]
+  rw [probEvent_bind_eq_tsum]
+  apply OracleReduction.ENNReal.tsum_mul_le_of_le_of_sum_le_one
+  · -- Bound the conditional probability for each transcript
+    intro x
+    -- rw [OracleComp.probEvent_map]
+    simp only [Fin.isValue, Nat.reduceAdd, Fin.coe_ofNat_eq_mod, Nat.reduceMod,
+      Fin.succ_zero_eq_one, probEvent_map]
+    dsimp only [Fin.isValue, StateT.run]
+    rw [OracleReduction.QueryImpl_append_impl_inr_stateful]
+    dsimp only [challengeQueryImpl]
+    simp only [ChallengeIdx, Fin.isValue, Challenge, Matrix.cons_val_one, Matrix.cons_val_zero,
+      StateT.run_monadLift, monadLift_self, bind_pure_comp, probEvent_map]
+    rw [OracleComp.probEvent_eq_tsum_ite]
+    have h_L_eq : [(pSpecFold (L := L)).Challenge]ₒ.range ⟨1, by rfl⟩ = L := by rfl
+    have h_L_inhabited : Inhabited L := ⟨0⟩
+    conv_lhs =>
+      enter [1, x_1, 2]
+      rw [OracleReduction.probOutput_uniformOfFintype_eq_Pr (L := (Fin κ → L)) (x := x_1)]
+    dsimp only [Function.comp_apply]
+    -- Convert the sum domain from [pSpecFold.Challenge]ₒ.range to L using h_L_eq
+    conv_lhs => change (∑' (x_1 : (Fin κ → L)), _)
+    rw [OracleReduction.tsum_uniform_Pr_eq_Pr (L := (Fin κ → L))
+      (P := P (FullTranscript.mk1 x.1.1))]
+    -- Apply the per-transcript bound
+    exact batching_doom_escape_probability_bound (κ := κ) (L := L) (K := K)
+      (β := β) (ℓ := ℓ) (ℓ' := ℓ') (h_l := h_l) (𝓑 := 𝓑) (aOStmtIn := aOStmtIn)
+      (stmtOStmtIn := stmtOStmtIn) (msg0 := x.1.1) (impl := impl) (init := init)
+  · -- Prove: ∑' x, [=x|transcript computation] ≤ 1
+    apply OracleComp.tsum_probOutput_le_one
 
 end BatchingPhase
 end Binius.RingSwitching

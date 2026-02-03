@@ -231,7 +231,7 @@ structure MLIOPCSStmt where
 def MLPEvalRelation (ιₛᵢ : Type) (OStmtIn : ιₛᵢ → Type)
     (input : ((MLPEvalStatement L ℓ') × (∀ j, OStmtIn j)) × (WitMLP L ℓ')) : Prop :=
   let ⟨⟨stmt, _⟩, wit⟩ := input
-  stmt.original_claim = wit.t.val.eval stmt.t_eval_point
+  wit.t.val.eval stmt.t_eval_point = stmt.original_claim
 
 structure AbstractOStmtIn where
   ιₛᵢ : Type
@@ -454,17 +454,18 @@ def masterKStateProp (aOStmtIn : AbstractOStmtIn L ℓ') (stmtIdx : Fin (ℓ' + 
     (stmt : Statement (L := L) (RingSwitchingBaseContext κ L K ℓ) stmtIdx)
     (oStmt : ∀ j, aOStmtIn.OStmtIn j)
     (wit : SumcheckWitness L ℓ' stmtIdx)
-    (localChecks : Prop := True) : Prop :=
+    (localChecks : Prop) : Prop :=
   localChecks
+  -- Should witnessStructuralInvariant be part of localChecks?
   ∧ witnessStructuralInvariant κ L K β ℓ ℓ' h_l stmt wit
-  ∧ sumcheckConsistencyProp (𝓑:=𝓑) stmt.sumcheck_target wit.H
   ∧ aOStmtIn.initialCompatibility ⟨wit.t', oStmt⟩
 
 def sumcheckRoundRelationProp (aOStmtIn : AbstractOStmtIn L ℓ') (i : Fin (ℓ' + 1))
     (stmt : Statement (L := L) (RingSwitchingBaseContext κ L K ℓ) i)
     (oStmt : ∀ j, aOStmtIn.OStmtIn j)
     (wit : SumcheckWitness L ℓ' i) : Prop :=
-  masterKStateProp κ L K β ℓ ℓ' h_l (𝓑:=𝓑) aOStmtIn i stmt oStmt wit
+  masterKStateProp κ L K β ℓ ℓ' h_l aOStmtIn i stmt oStmt wit
+    (localChecks := sumcheckConsistencyProp (𝓑:=𝓑) stmt.sumcheck_target wit.H)
 
 /-- Input relation for single round: proper sumcheck statement -/
 def sumcheckRoundRelation (aOStmtIn : AbstractOStmtIn L ℓ') (i : Fin (ℓ' + 1)) :

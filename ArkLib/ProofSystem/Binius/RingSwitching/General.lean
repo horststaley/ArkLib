@@ -104,7 +104,7 @@ open scoped NNReal
 section SecurityProperties
 variable {σ : Type} (init : ProbComp σ) {impl : QueryImpl []ₒ (StateT σ ProbComp)}
 
-omit [(i : mlIOPCS.pSpec.ChallengeIdx) → SelectableType (mlIOPCS.pSpec.Challenge i)] in
+omit [∀ i, SelectableType (mlIOPCS.pSpec.Challenge i)] in
 lemma batchingCore_perfectCompleteness (hInit : init.neverFails) :
   (batchingCoreReduction κ L K β ℓ ℓ' h_l (𝓑 := 𝓑) mlIOPCS).perfectCompleteness
   (pSpec := pSpecLargeFieldReduction κ L K ℓ')
@@ -117,7 +117,7 @@ lemma batchingCore_perfectCompleteness (hInit : init.neverFails) :
   · exact SumcheckPhase.coreInteraction_perfectCompleteness
       κ L K β ℓ ℓ' h_l mlIOPCS.toAbstractOStmtIn hInit (impl:=impl)
 
-omit [(i : mlIOPCS.pSpec.ChallengeIdx) → SelectableType (mlIOPCS.pSpec.Challenge i)] in
+omit [∀ i, SelectableType (mlIOPCS.pSpec.Challenge i)] in
 theorem fullOracleReduction_perfectCompleteness (hInit : init.neverFails) :
   (fullOracleReduction κ L K β ℓ ℓ' h_l (𝓑 := 𝓑) mlIOPCS).perfectCompleteness
     (relIn := BatchingPhase.batchingInputRelation κ L K β ℓ ℓ' h_l mlIOPCS.toAbstractOStmtIn)
@@ -132,7 +132,7 @@ theorem fullOracleReduction_perfectCompleteness (hInit : init.neverFails) :
 
 def batchingCoreRbrKnowledgeError
     (i : (pSpecBatching κ L K ++ₚ pSpecCoreInteraction L ℓ').ChallengeIdx) : ℝ≥0 :=
-  Sum.elim (f:=BatchingPhase.batchingRBRKnowledgeError κ L K)
+  Sum.elim (f:=fun _ => BatchingPhase.batchingRBRKnowledgeError (κ:=κ) (L:=L))
     (g:=SumcheckPhase.coreInteractionRbrKnowledgeError L ℓ')
     (ChallengeIdx.sumEquiv.symm i)
 
@@ -141,8 +141,7 @@ def fullRbrKnowledgeError (i : (fullPspec κ L K ℓ' mlIOPCS).ChallengeIdx) : �
   (g:=mlIOPCS.rbrKnowledgeError)
   (ChallengeIdx.sumEquiv.symm i)
 
-variable [SelectableType L]
-
+omit [∀ i, SelectableType (mlIOPCS.pSpec.Challenge i)] in
 /-- Round-by-round knowledge soundness for the full ring-switching oracle verifier -/
 theorem fullOracleVerifier_rbrKnowledgeSoundness {𝓑 : Fin 2 ↪ L} :
   OracleVerifier.rbrKnowledgeSoundness
@@ -160,30 +159,28 @@ theorem fullOracleVerifier_rbrKnowledgeSoundness {𝓑 : Fin 2 ↪ L} :
     (rel₃:=mlIOPCS.toRelInput)
     (V₁:=BatchingPhase.oracleVerifier κ L K β ℓ ℓ' h_l mlIOPCS.toAbstractOStmtIn)
     (V₂:=SumcheckPhase.coreInteractionOracleVerifier κ L K β ℓ ℓ' h_l mlIOPCS.toAbstractOStmtIn)
-    (rbrKnowledgeError₁:=BatchingPhase.batchingRBRKnowledgeError κ L K)
+    (rbrKnowledgeError₁:=fun _ => BatchingPhase.batchingRBRKnowledgeError (κ:=κ) (L:=L))
     (rbrKnowledgeError₂:=SumcheckPhase.coreInteractionRbrKnowledgeError L ℓ')
     (h₁:=BatchingPhase.batchingOracleVerifier_rbrKnowledgeSoundness κ L K β ℓ
       ℓ' h_l mlIOPCS.toAbstractOStmtIn)
     (h₂:=SumcheckPhase.coreInteraction_rbrKnowledgeSoundness κ L K β ℓ ℓ' h_l
       mlIOPCS.toAbstractOStmtIn)
-
   have res :=
     OracleVerifier.append_rbrKnowledgeSoundness (init:=init) (impl:=impl)
     (rel₁:=fullInputRelation κ L K β ℓ ℓ' h_l mlIOPCS)
     (rel₂:=mlIOPCS.toRelInput)
     (rel₃:=fullOutputRelation)
-    (V₁:=batchingCoreVerifier κ L K β ℓ ℓ' h_l mlIOPCS)
+    (V₁:=batchingCoreVerifier κ L K β (𝓑 := 𝓑) ℓ ℓ' h_l mlIOPCS)
     (V₂:=mlIOPCS.oracleReduction.verifier)
     (Oₛ₃:=by exact fun i ↦ OracleInterface.instDefault)
     (rbrKnowledgeError₁:=batchingCoreRbrKnowledgeError κ L K ℓ')
     (rbrKnowledgeError₂:=mlIOPCS.rbrKnowledgeError)
-    (h₁:=batchInteractionRBRKS) (h₂:=by
-      convert mlIOPCS.rbrKnowledgeSoundness (L:=L) (ℓ' := ℓ') (init:=init) (impl:=impl)
-      · sorry
-    )
-  convert res
-  · simp only [ChallengeIdx, Challenge, instSelectableTypeChallengeFullPspec]
-    sorry
+    (h₁:=batchInteractionRBRKS)
+    (h₂:= mlIOPCS.rbrKnowledgeSoundness)
+  exact OracleVerifier.rbrKnowledgeSoundness_of_eq_error
+    (init := init) (impl := impl)
+    (h_ε := by intro i; rfl)
+    (h := res)
 
 end SecurityProperties
 end
